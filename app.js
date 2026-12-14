@@ -30,7 +30,7 @@
     session: null,
     demo: false,
     demoEmail: 'demo@ai-office.local',
-    tab: 'office',
+    tab: 'rooms',
     target: 'pickle',
     mode: 'meeting',
     turns: 4,
@@ -47,7 +47,7 @@
     rooms: [],
     activeRoomId: null,
     roomDetail: null,
-    roomMode: 'note',
+    roomMode: 'turn',
     tasks: [],
     openEvidence: null,
     openReject: null,
@@ -380,7 +380,7 @@
 
     renderTargetPicker();
     renderComposer();
-    setTab('office');
+    setTab('rooms');
     startPolling();
     loadMe();
     refreshOffice();
@@ -1049,11 +1049,38 @@
       meta.appendChild(el('span', 'who', message.author_name || message.author_id));
       if (message.author_role) meta.appendChild(el('span', 'role-tag', message.author_role));
       meta.appendChild(el('span', 'time', formatTime(message.created_at)));
+      const delBtn = el('button', 'msg-delete', '삭제');
+      delBtn.type = 'button';
+      delBtn.dataset.action = 'delete-room-msg';
+      delBtn.dataset.id = message.id;
+      meta.appendChild(delBtn);
       item.appendChild(meta);
       item.appendChild(el('p', 'room-msg-body', message.body));
       feed.appendChild(item);
     });
     host.appendChild(feed);
+  }
+
+  async function deleteRoomMessage(messageId) {
+    if (!state.roomDetail || !messageId) return;
+    if (state.demo) {
+      state.roomDetail.messages = (state.roomDetail.messages || []).filter((m) => m.id !== messageId);
+      renderRoomDetail(state.roomDetail);
+      toast('삭제했어요');
+      return;
+    }
+    try {
+      const data = await api(
+        `/api/rooms/${encodeURIComponent(state.roomDetail.id)}/messages/${encodeURIComponent(messageId)}`,
+        { method: 'DELETE' }
+      );
+      state.roomDetail = data.room;
+      renderRoomDetail(data.room);
+      toast('삭제했어요');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      toast(friendlyError(error));
+    }
   }
 
   async function setRoomRounds(rounds) {
@@ -1451,6 +1478,8 @@
         if (input) input.focus();
       } else if (action === 'room-rounds') {
         setRoomRounds(Number(target.dataset.rounds));
+      } else if (action === 'delete-room-msg') {
+        deleteRoomMessage(target.dataset.id);
       } else if (action === 'task-start') taskAction('start', target.dataset.id);
       else if (action === 'task-evidence') {
         state.openEvidence = state.openEvidence === target.dataset.id ? null : target.dataset.id;

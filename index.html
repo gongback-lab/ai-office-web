@@ -56,19 +56,19 @@
     </header>
 
     <nav class="tabs" role="tablist" aria-label="화면 전환">
-      <button class="tab is-active" id="tab-button-office" data-tab="office" role="tab"
-              aria-selected="true" aria-controls="tab-office" type="button">비서실 지시</button>
-      <button class="tab" id="tab-button-chat" data-tab="chat" role="tab"
-              aria-selected="false" aria-controls="tab-chat" type="button">에이전트 채팅방</button>
-      <button class="tab" id="tab-button-rooms" data-tab="rooms" role="tab"
-              aria-selected="false" aria-controls="tab-rooms" type="button">회의방</button>
+      <button class="tab is-active" id="tab-button-rooms" data-tab="rooms" role="tab"
+              aria-selected="true" aria-controls="tab-rooms" type="button">회의방</button>
       <button class="tab" id="tab-button-board" data-tab="board" role="tab"
               aria-selected="false" aria-controls="tab-board" type="button">업무 보드</button>
+      <button class="tab" id="tab-button-office" data-tab="office" role="tab"
+              aria-selected="false" aria-controls="tab-office" type="button">비서실 지시</button>
+      <button class="tab" id="tab-button-chat" data-tab="chat" role="tab"
+              aria-selected="false" aria-controls="tab-chat" type="button">에이전트 채팅방</button>
     </nav>
 
     <main class="main">
       <!-- 1탭: 비서실 지시 ------------------------------------------------- -->
-      <section id="tab-office" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-button-office">
+      <section id="tab-office" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-office">
         <div class="panel-head">
           <div>
             <h2>비서실 지시</h2>
@@ -154,7 +154,7 @@
       </section>
 
       <!-- 3탭: 회의방 ------------------------------------------------------ -->
-      <section id="tab-rooms" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-rooms">
+      <section id="tab-rooms" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-button-rooms">
         <div class="panel-head">
           <div>
             <h2>회의방</h2>
