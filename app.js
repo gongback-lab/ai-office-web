@@ -959,7 +959,32 @@
     head.appendChild(statusLine);
     host.appendChild(head);
 
-    // 입력 — 상단에 바로 보이도록 헤더 아래에 배치 (메모: 차례 그대로 / 발언: 차례 넘김)
+    // 멤버 — 피클은 방마다 켜고 끌 수 있다 (바로 한눈에 보이게 상단 배치)
+    const strip = el('div', 'member-strip');
+    room.members.forEach((member) => {
+      const isPickle = member.kind === 'pickle';
+      const node = el(isPickle ? 'button' : 'div', `member-chip${member.enabled ? '' : ' is-off'}`);
+      if (isPickle) {
+        node.type = 'button';
+        node.dataset.action = 'toggle-member';
+        node.dataset.id = member.id;
+        node.dataset.enabled = String(!member.enabled);
+        node.setAttribute('aria-pressed', String(member.enabled));
+        node.title = member.enabled ? '끄면 이 방의 발언 차례·업무 배정에서 빠집니다' : '켜면 다시 차례에 들어갑니다';
+      }
+      node.appendChild(el('span', `avatar avatar-xs ${member.kind === 'muse' ? 'avatar-muse' : 'avatar-pickle'}`, member.kind === 'muse' ? '뮤' : '피'));
+      const text = el('span', 'member-text');
+      text.appendChild(el('strong', '', member.name));
+      if (member.kind === 'muse' && member.role) {
+        text.appendChild(el('span', `role role-${ROLE_CLASS[member.role] ? ROLE_CLASS[member.role].replace('role-', '') : 'etc'}`, member.role));
+      }
+      node.appendChild(text);
+      node.appendChild(el('span', `switch${member.enabled ? ' is-on' : ''}`, member.enabled ? 'ON' : 'OFF'));
+      strip.appendChild(node);
+    });
+    host.appendChild(strip);
+
+    // 입력 — 바로 아래에 배치 (차례 넘김 / 메모)
     const form = el('form', 'room-composer');
     form.id = 'room-form';
     form.autocomplete = 'off';
@@ -999,37 +1024,6 @@
     }
     host.appendChild(form);
     if (draft) textarea.focus();
-
-    // 멤버 — 피클은 방마다 켜고 끌 수 있다 (모바일에서도 공간 차지 않게 접이식)
-    const memberBox = el('details', 'member-details');
-    const memberSummary = el('summary', 'member-summary');
-    const onCount = room.members.filter((m) => m.enabled).length;
-    memberSummary.textContent = `참여자 ON/OFF (${onCount}/${room.members.length}명 활성)`;
-    memberBox.appendChild(memberSummary);
-    const strip = el('div', 'member-strip');
-    room.members.forEach((member) => {
-      const isPickle = member.kind === 'pickle';
-      const node = el(isPickle ? 'button' : 'div', `member-chip${member.enabled ? '' : ' is-off'}`);
-      if (isPickle) {
-        node.type = 'button';
-        node.dataset.action = 'toggle-member';
-        node.dataset.id = member.id;
-        node.dataset.enabled = String(!member.enabled);
-        node.setAttribute('aria-pressed', String(member.enabled));
-        node.title = member.enabled ? '끄면 이 방의 발언 차례·업무 배정에서 빠집니다' : '켜면 다시 차례에 들어갑니다';
-      }
-      node.appendChild(el('span', `avatar avatar-xs ${member.kind === 'muse' ? 'avatar-muse' : 'avatar-pickle'}`, member.kind === 'muse' ? '뮤' : '피'));
-      const text = el('span', 'member-text');
-      text.appendChild(el('strong', '', member.name));
-      if (member.kind === 'muse' && member.role) {
-        text.appendChild(el('span', `role role-${ROLE_CLASS[member.role] ? ROLE_CLASS[member.role].replace('role-', '') : 'etc'}`, member.role));
-      }
-      node.appendChild(text);
-      node.appendChild(el('span', `switch${member.enabled ? ' is-on' : ''}`, member.enabled ? 'ON' : 'OFF'));
-      strip.appendChild(node);
-    });
-    memberBox.appendChild(strip);
-    host.appendChild(memberBox);
 
     // 대화
     const feed = el('div', 'room-feed');
