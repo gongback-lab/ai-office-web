@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light" />
   <meta name="description" content="피클AI와 메타 뮤즈가 한 화면에서 지시를 받고, 자동 회의로 서로 답하는 AI 비서실." />
   <title>AI 비서실 · 피클 + 메타 뮤즈</title>
-  <link rel="stylesheet" href="styles.css?v=20261214b" />
+  <link rel="stylesheet" href="styles.css?v=20261214c" />
   <script src="config.js"></script>
 </head>
 <body>
@@ -158,11 +158,19 @@
         <div class="panel-head">
           <div>
             <h2>회의방</h2>
-            <p>단체방 1 + 피클별 개인방 5. 방마다 피클을 켜고 끌 수 있어요.</p>
+            <p>단체방과 개인 채팅방을 한눈에 보거나 하나씩 골라 대화할 수 있어요.</p>
           </div>
-          <button id="rooms-refresh" class="ghost-button" type="button">새로고침</button>
+          <div class="room-actions">
+            <div id="rooms-view-pills" class="turn-pills" role="radiogroup" aria-label="회의방 보기 방식">
+              <button class="pill is-active" type="button" data-action="room-view" data-view="all" role="radio" aria-checked="true">모아보기</button>
+              <button class="pill" type="button" data-action="room-view" data-view="private" role="radio" aria-checked="false">개인방만</button>
+              <button class="pill" type="button" data-action="room-view" data-view="single" role="radio" aria-checked="false">하나씩</button>
+            </div>
+            <button id="rooms-refresh" class="ghost-button" type="button">새로고침</button>
+          </div>
         </div>
-        <div class="room-layout">
+        <div id="room-grid" class="room-grid" aria-live="polite"></div>
+        <div id="room-layout" class="room-layout" hidden>
           <ul id="room-list" class="room-list" aria-label="회의방 목록"></ul>
           <div id="room-detail" class="room-detail" aria-live="polite"></div>
         </div>
@@ -209,6 +217,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="app.js?v=20261214b"></script>
+  <script src="app.js?v=20261214c"></script>
 </body>
 </html>

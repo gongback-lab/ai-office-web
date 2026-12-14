@@ -47,7 +47,10 @@
     rooms: [],
     activeRoomId: null,
     roomDetail: null,
+    roomDetails: {},
+    roomView: 'all',
     roomMode: 'turn',
+    roomDrafts: {},
     tasks: [],
     openEvidence: null,
     openReject: null,
@@ -863,18 +866,58 @@
     }
   }
 
+  function syncRoomViewPills() {
+    const pills = $$('#rooms-view-pills [data-action="room-view"]');
+    pills.forEach((btn) => {
+      const active = btn.dataset.view === state.roomView;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', String(active));
+    });
+    const grid = $('#room-grid');
+    const layout = $('#room-layout');
+    const isSingle = state.roomView === 'single';
+    if (grid) grid.hidden = isSingle;
+    if (layout) layout.hidden = !isSingle;
+  }
+
+  function saveRoomDrafts() {
+    $$('textarea[data-room-input]').forEach((ta) => {
+      const rid = ta.dataset.roomInput;
+      if (rid) state.roomDrafts[rid] = ta.value;
+    });
+  }
+
+  function updateRoomCache(room) {
+    if (!room || !room.id) return;
+    state.roomDetails[room.id] = room;
+    if (state.roomDetail && state.roomDetail.id === room.id) state.roomDetail = room;
+    state.rooms = (state.rooms || []).map((r) => (r.id === room.id ? { ...r, ...room } : r));
+  }
+
   async function refreshRooms() {
     if (!state.session && !state.demo) return;
     try {
       const data = await api('/api/rooms');
       state.rooms = (data && data.rooms) || [];
-      renderRoomList();
-      const target =
-        state.activeRoomId && state.rooms.some((room) => room.id === state.activeRoomId)
-          ? state.activeRoomId
-          : state.rooms[0] && state.rooms[0].id;
-      if (target) await openRoom(target);
-      else renderRoomDetail(null);
+      if (state.roomView === 'single') {
+        renderRoomList();
+        const target =
+          state.activeRoomId && state.rooms.some((room) => room.id === state.activeRoomId)
+            ? state.activeRoomId
+            : state.rooms[0] && state.rooms[0].id;
+        if (target) await openRoom(target);
+        else renderRoomDetail(null);
+      } else {
+        const details = await Promise.all(
+          state.rooms.map((room) =>
+            api(`/api/rooms/${encodeURIComponent(room.id)}`)
+              .then((res) => res && res.room)
+              .catch(() => state.roomDetails[room.id] || room)
+          )
+        );
+        details.forEach((room) => updateRoomCache(room));
+        renderRoomGrid();
+      }
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
       toast(friendlyError(error));
@@ -886,7 +929,7 @@
     renderRoomList();
     try {
       const data = await api(`/api/rooms/${encodeURIComponent(roomId)}`);
-      state.roomDetail = data.room;
+      updateRoomCache(data.room);
       renderRoomDetail(data.room);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
@@ -928,23 +971,66 @@
     });
   }
 
-  function renderRoomDetail(room) {
-    const host = $('#room-detail');
-    if (!host) return;
-    const draftInput = $('#room-input');
-    const draft = draftInput ? draftInput.value : '';
-    host.replaceChildren();
-    if (!room) {
-      host.appendChild(el('p', 'empty', '왼쪽에서 방을 골라 주세요.'));
-      return;
+  function renderChatBubbleFeed(room, { compact = false } = {}) {
+    const feed = el('div', `room-feed${compact ? ' is-compact' : ''}`);
+    const messages = room.messages || [];
+    if (!messages.length) {
+      feed.appendChild(el('p', 'empty', '아직 이 방에 말이 없어요. 아래 입력 칸에 첫 말을 걸어 보세요!'));
+      return feed;
     }
+    messages.forEach((message) => {
+      const aid = message.author_id || '';
+      const isMine = aid === 'admin' || aid === 'user' || aid === 'hansang';
+      const isMuse = aid === 'muse';
+      const whoClass = isMine ? 'is-mine' : isMuse ? 'is-muse' : 'is-pickle';
+      const row = el('div', `room-bubble-row ${whoClass}${message.kind === 'note' ? ' is-note' : ''}`);
 
+      if (!isMine) {
+        row.appendChild(
+          el('span', `avatar avatar-xs ${isMuse ? 'avatar-muse' : 'avatar-pickle'}`, isMuse ? '뮤' : '피')
+        );
+      }
+
+      const col = el('div', 'room-bubble-col');
+      const meta = el('div', 'room-msg-meta');
+      meta.appendChild(el('span', 'who', message.author_name || aid));
+      if (message.author_role) meta.appendChild(el('span', 'role-tag', message.author_role));
+      if (message.kind === 'note') meta.appendChild(el('span', 'note-tag', '📝 메모'));
+      meta.appendChild(el('span', 'time', formatTime(message.created_at)));
+      const delBtn = el('button', 'msg-delete', '삭제');
+      delBtn.type = 'button';
+      delBtn.dataset.action = 'delete-room-msg';
+      delBtn.dataset.roomId = room.id;
+      delBtn.dataset.id = message.id;
+      meta.appendChild(delBtn);
+      col.appendChild(meta);
+
+      const bubble = el('div', 'room-bubble');
+      bubble.appendChild(el('p', 'room-msg-body', message.body));
+      col.appendChild(bubble);
+
+      row.appendChild(col);
+      feed.appendChild(row);
+    });
+    return feed;
+  }
+
+  function populateRoomContainer(container, room, { compact = false } = {}) {
+    const draft = state.roomDrafts[room.id] || '';
     const head = el('div', 'room-head');
     const titleRow = el('div', 'room-title');
     titleRow.appendChild(el('span', `room-kind kind-${room.kind}`, room.kind === 'private' ? '개인' : '단체'));
     titleRow.appendChild(el('h3', '', room.name));
+    if (compact) {
+      const expandBtn = el('button', 'ghost-button room-expand-btn', '크게');
+      expandBtn.type = 'button';
+      expandBtn.dataset.action = 'expand-room';
+      expandBtn.dataset.id = room.id;
+      titleRow.appendChild(expandBtn);
+    }
     head.appendChild(titleRow);
-    head.appendChild(el('p', 'room-topic', room.topic || ''));
+    if (!compact && room.topic) head.appendChild(el('p', 'room-topic', room.topic));
+
     const statusLine = el('div', 'room-status-line');
     if (room.closed) {
       statusLine.appendChild(el('span', 'round-chip is-closed', '이번 라운드까지 끝났어요'));
@@ -952,21 +1038,21 @@
       statusLine.appendChild(el('span', 'round-chip', `${room.round}/${room.max_rounds || '∞'} 라운드`));
       const speakerId = room.current_speaker_id;
       const speakerName = speakerId ? personName(speakerId) : '없음';
-      const role = speakerId ? personRole(speakerId) : '';
       statusLine.appendChild(el('span', 'speaker-chip', `차례 · ${speakerName}`));
     }
-    statusLine.appendChild(el('span', 'member-count', `멤버 ${room.members.length}명`));
+    statusLine.appendChild(el('span', 'member-count', `멤버 ${(room.members || []).length}명`));
     head.appendChild(statusLine);
-    host.appendChild(head);
+    container.appendChild(head);
 
-    // 멤버 — 피클은 방마다 켜고 끌 수 있다 (바로 한눈에 보이게 상단 배치)
+    // 멤버 — 피클은 방마다 켜고 끌 수 있다
     const strip = el('div', 'member-strip');
-    room.members.forEach((member) => {
+    (room.members || []).forEach((member) => {
       const isPickle = member.kind === 'pickle';
       const node = el(isPickle ? 'button' : 'div', `member-chip${member.enabled ? '' : ' is-off'}`);
       if (isPickle) {
         node.type = 'button';
         node.dataset.action = 'toggle-member';
+        node.dataset.roomId = room.id;
         node.dataset.id = member.id;
         node.dataset.enabled = String(!member.enabled);
         node.setAttribute('aria-pressed', String(member.enabled));
@@ -982,23 +1068,29 @@
       node.appendChild(el('span', `switch${member.enabled ? ' is-on' : ''}`, member.enabled ? 'ON' : 'OFF'));
       strip.appendChild(node);
     });
-    host.appendChild(strip);
+    container.appendChild(strip);
 
-    // 입력 — 바로 아래에 배치 (차례 넘김 / 메모)
+    // 대화 말풍선 영역
+    const feed = renderChatBubbleFeed(room, { compact });
+    container.appendChild(feed);
+
+    // 입력 — 채팅방 아래에 배치 (차례 넘김 / 메모)
     const form = el('form', 'room-composer');
-    form.id = 'room-form';
+    if (!compact) form.id = 'room-form';
+    form.dataset.roomId = room.id;
     form.autocomplete = 'off';
     const row = el('div', 'composer-row');
     const modes = el('div', 'modes');
     modes.setAttribute('role', 'radiogroup');
     modes.setAttribute('aria-label', '말하는 방식');
     [
-      ['turn', '🗣 발언 (차례 넘김)'],
-      ['note', '📝 메모 (차례 유지)'],
+      ['turn', '🗣 발언'],
+      ['note', '📝 메모'],
     ].forEach(([value, label]) => {
       const button = el('button', `roommode${state.roomMode === value ? ' is-active' : ''}`, label);
       button.type = 'button';
       button.dataset.action = 'room-mode';
+      button.dataset.roomId = room.id;
       button.dataset.mode = value;
       button.setAttribute('role', 'radio');
       button.setAttribute('aria-checked', String(state.roomMode === value));
@@ -1012,6 +1104,7 @@
       const button = el('button', `pill${Number(room.max_rounds) === n ? ' is-active' : ''}`, `${n}턴`);
       button.type = 'button';
       button.dataset.action = 'room-rounds';
+      button.dataset.roomId = room.id;
       button.dataset.rounds = String(n);
       button.setAttribute('role', 'radio');
       button.setAttribute('aria-checked', String(Number(room.max_rounds) === n));
@@ -1021,11 +1114,12 @@
     form.appendChild(row);
     const inputRow = el('div', 'composer-input');
     const textarea = el('textarea');
-    textarea.id = 'room-input';
-    textarea.rows = 2;
+    if (!compact) textarea.id = 'room-input';
+    textarea.dataset.roomInput = room.id;
+    textarea.rows = compact ? 1 : 2;
     textarea.maxLength = 2000;
     textarea.placeholder =
-      state.roomMode === 'turn' ? '회의 주제를 던지거나 발언을 남기세요 (차례가 넘어가요)' : '메모를 남기세요 (차례는 유지돼요)';
+      state.roomMode === 'turn' ? '메시지를 보내세요 (차례가 넘어가요)' : '메모를 남기세요 (차례 유지)';
     inputRow.appendChild(textarea);
     const send = el('button', 'send-button', '보내기');
     send.type = 'submit';
@@ -1035,48 +1129,74 @@
       textarea.value = draft;
       autoGrow(textarea);
     }
-    host.appendChild(form);
-    if (draft) textarea.focus();
+    container.appendChild(form);
 
-    // 대화
-    const feed = el('div', 'room-feed');
-    const messages = room.messages || [];
-    if (!messages.length) {
-      feed.appendChild(el('p', 'empty', '아직 이 방에 말이 없어요. 위 입력 칸에 첫 주제를 남겨 보세요!'));
-    }
-    messages.forEach((message) => {
-      const item = el('div', `room-msg${message.kind === 'note' ? ' is-note' : ''}`);
-      const meta = el('div', 'room-msg-meta');
-      meta.appendChild(el('span', 'who', message.author_name || message.author_id));
-      if (message.author_role) meta.appendChild(el('span', 'role-tag', message.author_role));
-      meta.appendChild(el('span', 'time', formatTime(message.created_at)));
-      const delBtn = el('button', 'msg-delete', '삭제');
-      delBtn.type = 'button';
-      delBtn.dataset.action = 'delete-room-msg';
-      delBtn.dataset.id = message.id;
-      meta.appendChild(delBtn);
-      item.appendChild(meta);
-      item.appendChild(el('p', 'room-msg-body', message.body));
-      feed.appendChild(item);
+    requestAnimationFrame(() => {
+      feed.scrollTop = feed.scrollHeight;
     });
-    host.appendChild(feed);
   }
 
-  async function deleteRoomMessage(messageId) {
-    if (!state.roomDetail || !messageId) return;
+  function renderRoomDetail(room) {
+    syncRoomViewPills();
+    const host = $('#room-detail');
+    if (!host) return;
+    saveRoomDrafts();
+    host.replaceChildren();
+    if (!room) {
+      host.appendChild(el('p', 'empty', '왼쪽에서 방을 골라 주세요.'));
+      return;
+    }
+    populateRoomContainer(host, room, { compact: false });
+  }
+
+  function renderRoomGrid() {
+    syncRoomViewPills();
+    const grid = $('#room-grid');
+    if (!grid) return;
+    saveRoomDrafts();
+    grid.replaceChildren();
+    const rooms = (state.rooms || [])
+      .filter((r) => (state.roomView === 'private' ? r.kind === 'private' : true))
+      .map((r) => state.roomDetails[r.id] || r);
+    if (!rooms.length) {
+      grid.appendChild(el('p', 'empty', '표시할 채팅방이 없어요.'));
+      return;
+    }
+    rooms.forEach((room) => {
+      const card = el('article', `room-card kind-${room.kind}`);
+      populateRoomContainer(card, room, { compact: true });
+      grid.appendChild(card);
+    });
+  }
+
+  function renderCurrentRoomsView(room) {
+    if (room) updateRoomCache(room);
+    if (state.roomView === 'single') {
+      renderRoomList();
+      renderRoomDetail(room || state.roomDetail);
+    } else {
+      renderRoomGrid();
+    }
+  }
+
+  async function deleteRoomMessage(roomId, messageId) {
+    const rid = roomId || (state.roomDetail && state.roomDetail.id);
+    if (!rid || !messageId) return;
     if (state.demo) {
-      state.roomDetail.messages = (state.roomDetail.messages || []).filter((m) => m.id !== messageId);
-      renderRoomDetail(state.roomDetail);
+      const target = state.roomDetails[rid] || state.roomDetail;
+      if (target) {
+        target.messages = (target.messages || []).filter((m) => m.id !== messageId);
+        renderCurrentRoomsView(target);
+      }
       toast('삭제했어요');
       return;
     }
     try {
       const data = await api(
-        `/api/rooms/${encodeURIComponent(state.roomDetail.id)}/messages/${encodeURIComponent(messageId)}`,
+        `/api/rooms/${encodeURIComponent(rid)}/messages/${encodeURIComponent(messageId)}`,
         { method: 'DELETE' }
       );
-      state.roomDetail = data.room;
-      renderRoomDetail(data.room);
+      renderCurrentRoomsView(data.room);
       toast('삭제했어요');
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
@@ -1084,24 +1204,26 @@
     }
   }
 
-  async function setRoomRounds(rounds) {
-    if (!state.roomDetail) return;
+  async function setRoomRounds(roomId, rounds) {
+    const rid = roomId || (state.roomDetail && state.roomDetail.id);
+    if (!rid) return;
     if (state.demo) {
-      state.roomDetail.max_rounds = rounds;
-      state.roomDetail.status = 'open';
-      state.roomDetail.closed = false;
-      renderRoomDetail(state.roomDetail);
+      const target = state.roomDetails[rid] || state.roomDetail;
+      if (target) {
+        target.max_rounds = rounds;
+        target.status = 'open';
+        target.closed = false;
+        renderCurrentRoomsView(target);
+      }
       toast(`회의 턴 수를 ${rounds}턴으로 바꿨어요`);
       return;
     }
     try {
-      const data = await api(`/api/rooms/${encodeURIComponent(state.roomDetail.id)}/settings`, {
+      const data = await api(`/api/rooms/${encodeURIComponent(rid)}/settings`, {
         method: 'POST',
         body: { max_rounds: rounds, status: 'open' },
       });
-      state.roomDetail = data.room;
-      renderRoomDetail(data.room);
-      renderRoomList();
+      renderCurrentRoomsView(data.room);
       toast(`회의 턴 수를 ${rounds}턴으로 바꿨어요`);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
@@ -1109,19 +1231,15 @@
     }
   }
 
-  async function toggleRoomMember(participantId, enabled) {
-    const room = state.roomDetail;
-    if (!room) return;
+  async function toggleRoomMember(roomId, participantId, enabled) {
+    const rid = roomId || (state.roomDetail && state.roomDetail.id);
+    if (!rid) return;
     try {
       const data = await api(
-        `/api/rooms/${encodeURIComponent(room.id)}/members/${encodeURIComponent(participantId)}`,
+        `/api/rooms/${encodeURIComponent(rid)}/members/${encodeURIComponent(participantId)}`,
         { method: 'POST', body: { enabled } }
       );
-      state.roomDetail = data.room;
-      renderRoomDetail(data.room);
-      const listing = await api('/api/rooms');
-      state.rooms = (listing && listing.rooms) || state.rooms;
-      renderRoomList();
+      renderCurrentRoomsView(data.room);
       toast(
         enabled
           ? `${personName(participantId)} 님을 이 방에서 켰어요`
@@ -1133,20 +1251,22 @@
   }
 
   async function sendRoomMessage(form) {
-    const room = state.roomDetail;
-    if (!room) return;
-    const input = $('#room-input', form);
+    const rid = form.dataset.roomId || (state.roomDetail && state.roomDetail.id);
+    if (!rid) return;
+    const input = $('textarea[data-room-input]', form) || $('#room-input', form);
     const body = input.value.trim();
     if (!body) return;
     const button = $('.send-button', form);
     button.disabled = true;
     try {
-      await api(`/api/rooms/${encodeURIComponent(room.id)}/messages`, {
+      await api(`/api/rooms/${encodeURIComponent(rid)}/messages`, {
         method: 'POST',
         body: { body, kind: state.roomMode },
       });
       input.value = '';
-      await openRoom(room.id);
+      state.roomDrafts[rid] = '';
+      const data = await api(`/api/rooms/${encodeURIComponent(rid)}`);
+      renderCurrentRoomsView(data.room);
       toast(state.roomMode === 'turn' ? '발언을 남기고 차례를 넘겼어요' : '메모를 남겼어요');
     } catch (error) {
       toast(friendlyError(error));
@@ -1449,6 +1569,9 @@
   }
 
   function bindExtensionUi() {
+    state.roomView = SS.get('ao_room_view', 'all');
+    syncRoomViewPills();
+
     const roomsRefresh = $('#rooms-refresh');
     if (roomsRefresh) roomsRefresh.addEventListener('click', () => refreshRooms());
     const boardRefresh = $('#board-refresh');
@@ -1471,16 +1594,31 @@
       if (!target) return;
       const action = target.dataset.action;
       if (action === 'open-room') openRoom(target.dataset.id);
-      else if (action === 'toggle-member') toggleRoomMember(target.dataset.id, target.dataset.enabled === 'true');
-      else if (action === 'room-mode') {
+      else if (action === 'room-view') {
+        const view = target.dataset.view;
+        if (view === 'all' || view === 'private' || view === 'single') {
+          state.roomView = view;
+          SS.set('ao_room_view', view);
+          syncRoomViewPills();
+          refreshRooms();
+        }
+      } else if (action === 'expand-room') {
+        state.roomView = 'single';
+        SS.set('ao_room_view', 'single');
+        syncRoomViewPills();
+        openRoom(target.dataset.id);
+      } else if (action === 'toggle-member') {
+        toggleRoomMember(target.dataset.roomId, target.dataset.id, target.dataset.enabled === 'true');
+      } else if (action === 'room-mode') {
         state.roomMode = target.dataset.mode === 'turn' ? 'turn' : 'note';
-        renderRoomDetail(state.roomDetail);
-        const input = $('#room-input');
+        renderCurrentRoomsView();
+        const rid = target.dataset.roomId;
+        const input = rid ? $(`textarea[data-room-input="${rid}"]`) : $('#room-input');
         if (input) input.focus();
       } else if (action === 'room-rounds') {
-        setRoomRounds(Number(target.dataset.rounds));
+        setRoomRounds(target.dataset.roomId, Number(target.dataset.rounds));
       } else if (action === 'delete-room-msg') {
-        deleteRoomMessage(target.dataset.id);
+        deleteRoomMessage(target.dataset.roomId, target.dataset.id);
       } else if (action === 'task-start') taskAction('start', target.dataset.id);
       else if (action === 'task-evidence') {
         state.openEvidence = state.openEvidence === target.dataset.id ? null : target.dataset.id;
@@ -1501,7 +1639,7 @@
 
     document.addEventListener('submit', (event) => {
       const form = event.target;
-      if (form.id === 'room-form') {
+      if (form.id === 'room-form' || (form.classList && form.classList.contains('room-composer'))) {
         event.preventDefault();
         sendRoomMessage(form);
       } else if (form.classList && form.classList.contains('evidence-form')) {
