@@ -991,6 +991,22 @@ textarea:focus { outline: none; border-color: #C9CBD1; box-shadow: 0 0 0 3px rgb
 .evidence-form .mini-button,
 .reject-form .mini-button { align-self: flex-end; }
 
+.member-details {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: var(--bg);
+}
+.member-summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.member-details[open] .member-summary {
+  margin-bottom: 8px;
+}
+
 @media (min-width: 761px) {
   .room-layout { flex-direction: row; align-items: flex-start; gap: 14px; }
   .room-list { flex-direction: column; overflow-x: visible; flex: 0 0 220px; }
