@@ -1005,14 +1005,15 @@
       modes.appendChild(button);
     });
     row.appendChild(modes);
-    const turns = el('div', 'turns');
+    const turns = el('div', 'turn-pills');
     turns.setAttribute('role', 'radiogroup');
     turns.setAttribute('aria-label', '회의 턴 수');
     [2, 4, 6, 8].forEach((n) => {
-      const button = el('button', `turn${Number(room.max_rounds) === n ? ' is-active' : ''}`, `${n}턴`);
+      const button = el('button', `pill${Number(room.max_rounds) === n ? ' is-active' : ''}`, `${n}턴`);
       button.type = 'button';
       button.dataset.action = 'room-rounds';
       button.dataset.rounds = String(n);
+      button.setAttribute('role', 'radio');
       button.setAttribute('aria-checked', String(Number(room.max_rounds) === n));
       turns.appendChild(button);
     });
