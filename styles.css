@@ -224,18 +224,22 @@ button { cursor: pointer; }
   padding: 8px 12px 0;
   background: var(--card);
   border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   border: 0;
   background: transparent;
   padding: 10px 8px 12px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--muted);
   border-bottom: 2px solid transparent;
   border-radius: 8px 8px 0 0;
+  white-space: nowrap;
 }
 .tab.is-active { color: var(--ink); border-bottom-color: var(--ink); }
 .tab:focus-visible { outline: 2px solid var(--lav); outline-offset: -2px; }
@@ -641,6 +645,358 @@ textarea:focus { outline: none; border-color: #C9CBD1; box-shadow: 0 0 0 3px rgb
   text-align: center;
   z-index: 50;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+
+/* ------------------------------------------------- 3탭: 회의방 · 4탭: 업무 보드 */
+.tab-panel#tab-rooms,
+.tab-panel#tab-board { overflow-y: auto; }
+
+.room-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.room-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 2px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.room-list > li { flex: 0 0 auto; }
+
+.room-item {
+  width: 168px;
+  text-align: left;
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.room-item.is-active { border-color: var(--ink); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.06); }
+.room-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.room-item-name {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-item-status { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.room-kind {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--lav-soft);
+  color: var(--lav-deep);
+  white-space: nowrap;
+}
+.room-kind.kind-private { background: var(--mint-soft); color: var(--mint-deep); }
+
+.round-chip {
+  font-size: 10.5px;
+  color: var(--muted);
+  background: #F1F2F4;
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.round-chip.is-closed { background: #FDEAEA; color: #B33A3A; }
+.speaker-chip {
+  font-size: 10.5px;
+  color: #4F46B8;
+  background: #EEF0FF;
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.member-count { font-size: 10.5px; color: var(--faint); }
+
+.room-detail {
+  flex: 1 1 auto;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 13px;
+}
+.room-head { display: flex; flex-direction: column; gap: 4px; }
+.room-title { display: flex; align-items: center; gap: 8px; }
+.room-title h3 { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; }
+.room-topic { font-size: 12.5px; color: var(--muted); }
+.room-status-line { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+
+.member-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: #FCFCFD;
+  border-radius: 999px;
+  padding: 4px 8px 4px 4px;
+  font: inherit;
+  color: inherit;
+}
+.member-chip .member-text { display: flex; flex-direction: column; line-height: 1.15; }
+.member-chip .member-text strong { font-size: 11.5px; }
+.member-chip .role { font-size: 9.5px; color: var(--faint); }
+.member-chip.is-off { opacity: 0.55; background: #F4F4F6; }
+.member-chip.is-off .switch { background: #D6D8DD; color: #6B7280; }
+
+.switch {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mint-soft);
+  color: var(--mint-deep);
+}
+.switch.is-on { background: var(--mint); color: #fff; }
+
+.role-plan { color: #4F46B8; }
+.role-exec { color: var(--mint-deep); }
+.role-review { color: #A2500A; }
+.role-social { color: var(--lav-deep); }
+
+.room-feed {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px;
+}
+.room-msg {
+  background: var(--mint-soft);
+  border: 1px solid var(--mint-line);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.room-msg.is-note {
+  background: #FFFDF2;
+  border-color: #F2E9C8;
+}
+.room-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.room-msg-meta .who { font-weight: 700; color: var(--ink); }
+.room-msg-meta .role-tag { color: var(--faint); }
+.room-msg-meta .time { margin-left: auto; color: var(--faint); }
+.room-msg-body { font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+
+.room-composer { display: flex; flex-direction: column; gap: 6px; }
+.roommode {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.roommode.is-active { background: var(--ink); color: #fff; }
+
+/* 업무 보드 */
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.task-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: inherit;
+  background: #fff;
+}
+.task-input:focus { outline: none; border-color: #C9CBD1; box-shadow: 0 0 0 3px rgba(139, 124, 246, 0.14); }
+.task-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  flex: 1 1 120px;
+}
+.task-field select {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 8px;
+  background: #fff;
+}
+.task-form .send-button { align-self: flex-end; min-width: 130px; }
+
+.board-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.board-group { display: flex; flex-direction: column; gap: 8px; }
+.board-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line);
+}
+.board-group-head h3 { font-size: 12.5px; font-weight: 800; color: var(--muted); letter-spacing: 0.01em; }
+.board-count {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  background: #EFEFF1;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.board-empty { font-size: 11.5px; color: var(--faint); padding: 2px 0 6px; }
+
+.task-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-left: 4px solid #D6D8DD;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task-card.status-in_progress { border-left-color: var(--mint); }
+.task-card.status-review { border-left-color: #F0A020; }
+.task-card.status-done { border-left-color: var(--lav); }
+.task-card.status-rejected { border-left-color: #E05A5A; }
+.task-card.status-assigned { border-left-color: #7AA7F0; }
+
+.task-top { display: flex; align-items: center; gap: 8px; }
+.task-id { font-size: 10.5px; color: var(--faint); font-weight: 700; letter-spacing: 0.02em; }
+.task-badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #EFEFF1;
+  color: #4B5563;
+}
+.task-badge.status-assigned { background: #EAF1FE; color: #2F63B8; }
+.task-badge.status-in_progress { background: var(--mint-soft); color: var(--mint-deep); }
+.task-badge.status-review { background: #FFF3DC; color: #8A5A00; }
+.task-badge.status-done { background: var(--lav-soft); color: var(--lav-deep); }
+.task-badge.status-rejected { background: #FDEAEA; color: #B33A3A; }
+
+.task-title { font-size: 14px; font-weight: 700; line-height: 1.35; }
+.task-detail { font-size: 12.5px; color: var(--muted); white-space: pre-wrap; }
+.task-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--faint); }
+.task-evidence {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 7px 9px;
+  background: #F8F9FB;
+  border-radius: 10px;
+  font-size: 11.5px;
+  color: #374151;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: break-all;
+}
+.task-note { font-size: 11.5px; color: var(--muted); background: #FFFDF5; border-left: 2px solid #F0DFA8; padding: 3px 8px; }
+
+.task-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.mini-button {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: #374151;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+}
+.mini-button.is-ok { border-color: var(--mint-line); background: var(--mint-soft); color: var(--mint-deep); }
+.mini-button.is-warn { border-color: #F4CFCF; background: #FDF2F2; color: #B33A3A; }
+.task-select {
+  font: inherit;
+  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: #fff;
+}
+
+.evidence-form,
+.reject-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.evidence-hint { font-size: 11px; color: var(--faint); }
+.evidence-field { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.evidence-field span { flex: 0 0 66px; }
+.evidence-field input,
+.evidence-note,
+.reject-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 9px;
+}
+.evidence-form .mini-button,
+.reject-form .mini-button { align-self: flex-end; }
+
+@media (min-width: 761px) {
+  .room-layout { flex-direction: row; align-items: flex-start; gap: 14px; }
+  .room-list { flex-direction: column; overflow-x: visible; flex: 0 0 220px; }
+  .room-item { width: 100%; }
+  .room-detail { min-height: 420px; }
+  .board-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 }
 
 /* --------------------------------------------------------------- 반응형 */

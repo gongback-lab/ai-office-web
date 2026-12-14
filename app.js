@@ -37,10 +37,21 @@
     officeIds: [],
     feed: [],
     clearedAt: null,
-    timers: { office: null, chat: null },
+    timers: { office: null, chat: null, rooms: null, board: null },
     sending: false,
     forceScroll: false,
     ackedIds: new Set(),
+    // 확장: 회의방 · 업무 보드
+    me: null,
+    participants: [],
+    rooms: [],
+    activeRoomId: null,
+    roomDetail: null,
+    roomMode: 'note',
+    tasks: [],
+    openEvidence: null,
+    openReject: null,
+    boardBusy: false,
   };
 
   // ------------------------------------------------------------------ 유틸
@@ -167,11 +178,43 @@
     return data || {};
   }
 
+  const DETAIL_MESSAGES = {
+    not_your_turn: '지금은 내 차례가 아니에요. 차례가 오면 말할 수 있어요.',
+    room_closed: '이 방은 이번 라운드까지 끝났어요. 라운드를 늘리면 이어서 말할 수 있어요.',
+    no_speaker: '이 방에는 지금 말할 수 있는 참가자가 없어요.',
+    participant_disabled_in_room: '이 참가자는 이 방에서 꺼져 있어요.',
+    participant_disabled: '이 참가자는 꺼져 있어요. 관리자가 켜야 다시 쓸 수 있어요.',
+    message_required: '내용을 적어 주세요.',
+    message_too_long: '내용이 너무 길어요 (8,000자까지).',
+    evidence_required: '증거가 하나도 없으면 완료 신청을 할 수 없어요. 로그·테스트 결과·커밋 SHA·결과물 링크 중 하나를 적어 주세요.',
+    reject_reason_required: '반려 사유를 적어 주세요.',
+    assignee_and_reviewer_must_differ: '담당자와 검수자는 달라야 해요.',
+    muse_cannot_be_assignee: '뮤즈는 사회자라 업무 담당자가 될 수 없어요.',
+    assignee_inactive: '꺼진 참가자에게는 업무를 배정할 수 없어요.',
+    assignee_disabled_in_room: '이 방에서 꺼진 참가자에게는 업무를 배정할 수 없어요.',
+    reviewer_inactive: '꺼진 참가자는 검수자가 될 수 없어요.',
+    not_task_assignee: '담당자만 할 수 있어요.',
+    not_task_reviewer: '검수자만 검수할 수 있어요.',
+    task_not_in_progress: '진행 중인 업무만 완료 신청을 할 수 있어요.',
+    task_not_under_review: '검수 대기 상태에서만 검수할 수 있어요.',
+    task_not_startable: '지금 상태에서는 시작할 수 없어요.',
+    task_unassigned: '담당자가 없어요. 먼저 배정해 주세요.',
+    task_already_done: '이미 끝난 업무예요.',
+    cannot_assign_others: '다른 사람에게는 배정할 수 없어요.',
+    admin_only: '관리자만 할 수 있어요. Google 로그인으로 다시 들어와 주세요.',
+    title_required: '업무 제목을 적어 주세요.',
+    room_not_found: '방을 찾지 못했어요.',
+    task_not_found: '업무를 찾지 못했어요.',
+    member_not_found: '이 방의 멤버가 아니에요.',
+  };
+
   function friendlyError(error) {
     if (!error) return '알 수 없는 오류가 났어요.';
     if (error.status === 429) return error.message;
-    if (error.status === 404) return '항목을 찾지 못했어요. 새로고침해 주세요.';
     if (error.status === 0) return error.message;
+    if (error.message && DETAIL_MESSAGES[error.message]) return DETAIL_MESSAGES[error.message];
+    if (error.status === 404) return '항목을 찾지 못했어요. 새로고침해 주세요.';
+    if (error.status === 403) return '권한이 없어요. Google 로그인으로 다시 들어와 주세요.';
     return '요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.';
   }
 
@@ -338,6 +381,7 @@
     renderComposer();
     setTab('office');
     startPolling();
+    loadMe();
     refreshOffice();
     refreshFeed();
   }
@@ -349,14 +393,17 @@
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-selected', String(active));
     });
-    const office = $('#tab-office');
-    const chat = $('#tab-chat');
-    office.classList.toggle('is-active', tab === 'office');
-    chat.classList.toggle('is-active', tab === 'chat');
+    $$('.tab-panel').forEach((panel) => {
+      panel.classList.toggle('is-active', panel.id === `tab-${tab}`);
+    });
     if (tab === 'chat') {
       state.forceScroll = true;
       renderChat();
       refreshFeed();
+    } else if (tab === 'rooms') {
+      refreshRooms();
+    } else if (tab === 'board') {
+      refreshBoard();
     } else {
       refreshOffice();
     }
@@ -370,13 +417,19 @@
     state.timers.chat = setInterval(() => {
       if (!document.hidden) refreshFeed();
     }, CHAT_POLL_MS);
+    state.timers.rooms = setInterval(() => {
+      if (!document.hidden && state.tab === 'rooms') refreshRooms();
+    }, CHAT_POLL_MS);
+    state.timers.board = setInterval(() => {
+      if (!document.hidden && state.tab === 'board') refreshBoard();
+    }, OFFICE_POLL_MS);
   }
 
   function stopPolling() {
-    clearInterval(state.timers.office);
-    clearInterval(state.timers.chat);
-    state.timers.office = null;
-    state.timers.chat = null;
+    ['office', 'chat', 'rooms', 'board'].forEach((name) => {
+      clearInterval(state.timers[name]);
+      state.timers[name] = null;
+    });
   }
 
   // ------------------------------------------------------------ 1탭: 지시
@@ -744,6 +797,654 @@
     toast('정리하기 전 대화를 되돌렸어요.');
   }
 
+  // ---------------------------------------------------------- 3탭: 회의방
+  // 단체방 1 + 개인방 5. 방마다 피클을 켜고 끌 수 있고, 차례는 서버가 정한다.
+  const TASK_ORDER = ['pending', 'assigned', 'in_progress', 'review', 'done', 'rejected'];
+  const TASK_LABELS = {
+    pending: '대기',
+    assigned: '배정',
+    in_progress: '진행 중',
+    review: '검수 대기',
+    done: '완료',
+    rejected: '반려',
+  };
+  const EVIDENCE_LABELS = {
+    log: '로그',
+    test_result: '테스트 결과',
+    commit_sha: '커밋 SHA',
+    artifact_url: '결과물 링크',
+  };
+  const ROLE_CLASS = {
+    '기획·조사': 'role-plan',
+    '실행': 'role-exec',
+    '검수': 'role-review',
+    '사회': 'role-social',
+  };
+
+  function personOf(id) {
+    if (!id) return null;
+    const pools = [state.participants || [], (state.roomDetail && state.roomDetail.members) || []];
+    for (const pool of pools) {
+      const found = pool.find((person) => person.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function personName(id) {
+    if (!id) return '—';
+    if (String(id).includes('@')) return '한상';
+    if (id === 'admin') return '한상';
+    const person = personOf(id);
+    return person ? person.name : id;
+  }
+
+  function personRole(id) {
+    const person = personOf(id);
+    return person ? person.role : '';
+  }
+
+  function roomName(id) {
+    const room = (state.rooms || []).find((item) => item.id === id);
+    return room ? room.name : id;
+  }
+
+  async function loadMe() {
+    try {
+      const data = await api('/api/me');
+      state.me = data;
+      if (Array.isArray(data.participants)) state.participants = data.participants;
+      else if (data.participant) state.participants = [data.participant];
+      if (state.rooms && state.rooms.length) renderRoomList();
+      if (state.tasks && state.tasks.length) renderBoard();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+    }
+  }
+
+  async function refreshRooms() {
+    if (!state.session && !state.demo) return;
+    try {
+      const data = await api('/api/rooms');
+      state.rooms = (data && data.rooms) || [];
+      renderRoomList();
+      const target =
+        state.activeRoomId && state.rooms.some((room) => room.id === state.activeRoomId)
+          ? state.activeRoomId
+          : state.rooms[0] && state.rooms[0].id;
+      if (target) await openRoom(target);
+      else renderRoomDetail(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      toast(friendlyError(error));
+    }
+  }
+
+  async function openRoom(roomId) {
+    state.activeRoomId = roomId;
+    renderRoomList();
+    try {
+      const data = await api(`/api/rooms/${encodeURIComponent(roomId)}`);
+      state.roomDetail = data.room;
+      renderRoomDetail(data.room);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      toast(friendlyError(error));
+    }
+  }
+
+  function renderRoomList() {
+    const list = $('#room-list');
+    if (!list) return;
+    list.replaceChildren();
+    if (!state.rooms.length) {
+      list.appendChild(el('li', 'empty', '아직 방이 없어요.'));
+      return;
+    }
+    state.rooms.forEach((room) => {
+      const li = el('li');
+      const button = el('button', `room-item${room.id === state.activeRoomId ? ' is-active' : ''}`);
+      button.type = 'button';
+      button.dataset.action = 'open-room';
+      button.dataset.id = room.id;
+
+      const top = el('div', 'room-item-top');
+      top.appendChild(el('span', `room-kind kind-${room.kind}`, room.kind === 'private' ? '개인' : '단체'));
+      top.appendChild(el('strong', 'room-item-name', room.name));
+      button.appendChild(top);
+
+      const status = el('div', 'room-item-status');
+      if (room.closed) {
+        status.appendChild(el('span', 'round-chip is-closed', '닫힘'));
+      } else {
+        status.appendChild(el('span', 'round-chip', `${room.round}/${room.max_rounds || '∞'} 라운드`));
+        const speaker = room.current_speaker_id ? personName(room.current_speaker_id) : '없음';
+        status.appendChild(el('span', 'speaker-chip', `차례 · ${speaker}`));
+      }
+      button.appendChild(status);
+      li.appendChild(button);
+      list.appendChild(li);
+    });
+  }
+
+  function renderRoomDetail(room) {
+    const host = $('#room-detail');
+    if (!host) return;
+    const draftInput = $('#room-input');
+    const draft = draftInput ? draftInput.value : '';
+    host.replaceChildren();
+    if (!room) {
+      host.appendChild(el('p', 'empty', '왼쪽에서 방을 골라 주세요.'));
+      return;
+    }
+
+    const head = el('div', 'room-head');
+    const titleRow = el('div', 'room-title');
+    titleRow.appendChild(el('span', `room-kind kind-${room.kind}`, room.kind === 'private' ? '개인' : '단체'));
+    titleRow.appendChild(el('h3', '', room.name));
+    head.appendChild(titleRow);
+    head.appendChild(el('p', 'room-topic', room.topic || ''));
+    const statusLine = el('div', 'room-status-line');
+    if (room.closed) {
+      statusLine.appendChild(el('span', 'round-chip is-closed', '이번 라운드까지 끝났어요'));
+    } else {
+      statusLine.appendChild(el('span', 'round-chip', `${room.round}/${room.max_rounds || '∞'} 라운드`));
+      const speakerId = room.current_speaker_id;
+      const speakerName = speakerId ? personName(speakerId) : '없음';
+      const role = speakerId ? personRole(speakerId) : '';
+      statusLine.appendChild(el('span', 'speaker-chip', role ? `지금 차례 · ${speakerName} (${role})` : `지금 차례 · ${speakerName}`));
+    }
+    statusLine.appendChild(el('span', 'member-count', `멤버 ${room.members.length}명`));
+    head.appendChild(statusLine);
+    host.appendChild(head);
+
+    // 멤버 — 피클은 방마다 켜고 끌 수 있다 (관리자 화면)
+    const strip = el('div', 'member-strip');
+    room.members.forEach((member) => {
+      const isPickle = member.kind === 'pickle';
+      const node = el(isPickle ? 'button' : 'div', `member-chip${member.enabled ? '' : ' is-off'}`);
+      if (isPickle) {
+        node.type = 'button';
+        node.dataset.action = 'toggle-member';
+        node.dataset.id = member.id;
+        node.dataset.enabled = String(!member.enabled);
+        node.setAttribute('aria-pressed', String(member.enabled));
+        node.title = member.enabled ? '끄면 이 방의 발언 차례·업무 배정에서 빠집니다' : '켜면 다시 차례에 들어갑니다';
+      }
+      node.appendChild(el('span', `avatar avatar-xs ${member.kind === 'muse' ? 'avatar-muse' : 'avatar-pickle'}`, member.kind === 'muse' ? '뮤' : '피'));
+      const text = el('span', 'member-text');
+      text.appendChild(el('strong', '', member.name));
+      text.appendChild(el('span', `role role-${ROLE_CLASS[member.role] ? ROLE_CLASS[member.role].replace('role-', '') : 'etc'}`, member.role));
+      node.appendChild(text);
+      node.appendChild(el('span', `switch${member.enabled ? ' is-on' : ''}`, member.enabled ? 'ON' : 'OFF'));
+      strip.appendChild(node);
+    });
+    host.appendChild(strip);
+
+    // 대화
+    const feed = el('div', 'room-feed');
+    const messages = room.messages || [];
+    if (!messages.length) {
+      feed.appendChild(el('p', 'empty', '아직 이 방에 말이 없어요. 첫 발언을 남겨 보세요.'));
+    }
+    messages.forEach((message) => {
+      const item = el('div', `room-msg${message.kind === 'note' ? ' is-note' : ''}`);
+      const meta = el('div', 'room-msg-meta');
+      meta.appendChild(el('span', 'who', message.author_name || message.author_id));
+      if (message.author_role) meta.appendChild(el('span', 'role-tag', message.author_role));
+      meta.appendChild(el('span', 'time', formatTime(message.created_at)));
+      item.appendChild(meta);
+      item.appendChild(el('p', 'room-msg-body', message.body));
+      feed.appendChild(item);
+    });
+    host.appendChild(feed);
+
+    // 입력 — 메모(차례 그대로) / 발언(차례 넘김)
+    const form = el('form', 'room-composer');
+    form.id = 'room-form';
+    form.autocomplete = 'off';
+    const row = el('div', 'composer-row');
+    const modes = el('div', 'modes');
+    modes.setAttribute('role', 'radiogroup');
+    modes.setAttribute('aria-label', '말하는 방식');
+    [
+      ['note', '📝 메모'],
+      ['turn', '🗣 발언'],
+    ].forEach(([value, label]) => {
+      const button = el('button', `roommode${state.roomMode === value ? ' is-active' : ''}`, label);
+      button.type = 'button';
+      button.dataset.action = 'room-mode';
+      button.dataset.mode = value;
+      button.setAttribute('role', 'radio');
+      button.setAttribute('aria-checked', String(state.roomMode === value));
+      modes.appendChild(button);
+    });
+    row.appendChild(modes);
+    form.appendChild(row);
+    const inputRow = el('div', 'composer-input');
+    const textarea = el('textarea');
+    textarea.id = 'room-input';
+    textarea.rows = 2;
+    textarea.maxLength = 2000;
+    textarea.placeholder =
+      state.roomMode === 'turn' ? '한상님 발언으로 남깁니다 (차례가 넘어가요)' : '메모는 차례를 건드리지 않아요';
+    inputRow.appendChild(textarea);
+    const send = el('button', 'send-button', '보내기');
+    send.type = 'submit';
+    inputRow.appendChild(send);
+    form.appendChild(inputRow);
+    if (draft) {
+      textarea.value = draft;
+      autoGrow(textarea);
+    }
+    host.appendChild(form);
+    if (draft) textarea.focus();
+  }
+
+  async function toggleRoomMember(participantId, enabled) {
+    const room = state.roomDetail;
+    if (!room) return;
+    try {
+      const data = await api(
+        `/api/rooms/${encodeURIComponent(room.id)}/members/${encodeURIComponent(participantId)}`,
+        { method: 'POST', body: { enabled } }
+      );
+      state.roomDetail = data.room;
+      renderRoomDetail(data.room);
+      const listing = await api('/api/rooms');
+      state.rooms = (listing && listing.rooms) || state.rooms;
+      renderRoomList();
+      toast(
+        enabled
+          ? `${personName(participantId)} 님을 이 방에서 켰어요`
+          : `${personName(participantId)} 님을 껐어요 — 이 방 차례와 업무 배정에서 빠집니다`
+      );
+    } catch (error) {
+      toast(friendlyError(error));
+    }
+  }
+
+  async function sendRoomMessage(form) {
+    const room = state.roomDetail;
+    if (!room) return;
+    const input = $('#room-input', form);
+    const body = input.value.trim();
+    if (!body) return;
+    const button = $('.send-button', form);
+    button.disabled = true;
+    try {
+      await api(`/api/rooms/${encodeURIComponent(room.id)}/messages`, {
+        method: 'POST',
+        body: { body, kind: state.roomMode },
+      });
+      input.value = '';
+      await openRoom(room.id);
+      toast(state.roomMode === 'turn' ? '발언을 남기고 차례를 넘겼어요' : '메모를 남겼어요');
+    } catch (error) {
+      toast(friendlyError(error));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // -------------------------------------------------------- 4탭: 업무 보드
+  async function refreshBoard() {
+    if (!state.session && !state.demo) return;
+    try {
+      const [taskData, meData] = await Promise.all([api('/api/tasks'), api('/api/me')]);
+      state.tasks = (taskData && taskData.tasks) || [];
+      if (meData && Array.isArray(meData.participants)) state.participants = meData.participants;
+      else if (meData && meData.participant) state.participants = [meData.participant];
+      renderTaskForm();
+      // 증거/반려 입력 중에는 폴링이 화면을 갈아엎지 않는다
+      if (!state.openEvidence && !state.openReject) renderBoard();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      toast(friendlyError(error));
+    }
+  }
+
+  function renderTaskForm() {
+    const assignee = $('#task-assignee');
+    const reviewer = $('#task-reviewer');
+    const room = $('#task-room');
+    if (!assignee || !reviewer) return;
+    const pickles = (state.participants || []).filter((person) => person.kind === 'pickle');
+    const fill = (select, options, placeholder) => {
+      const current = select.value;
+      select.replaceChildren();
+      if (placeholder) {
+        const option = el('option', '', placeholder);
+        option.value = '';
+        select.appendChild(option);
+      }
+      options.forEach((person) => {
+        const option = el('option', '', `${person.name}${person.active === false ? ' (꺼짐)' : ''}`);
+        option.value = person.id;
+        select.appendChild(option);
+      });
+      if (current && options.some((person) => person.id === current)) select.value = current;
+    };
+    fill(assignee, pickles, '배정 안 함 (대기)');
+    fill(reviewer, pickles, '');
+    if (reviewer.options.length === 1) reviewer.selectedIndex = 0;
+    if (room) {
+      const current = room.value;
+      room.replaceChildren();
+      const none = el('option', '', '방 없음');
+      none.value = '';
+      room.appendChild(none);
+      (state.rooms || []).forEach((item) => {
+        const option = el('option', '', item.name);
+        option.value = item.id;
+        room.appendChild(option);
+      });
+      if (current) room.value = current;
+    }
+  }
+
+  function renderBoard() {
+    const wrap = $('#board-columns');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const groups = new Map(TASK_ORDER.map((status) => [status, []]));
+    state.tasks.forEach((task) => {
+      const bucket = groups.get(task.status) || groups.get('pending');
+      bucket.push(task);
+    });
+    const open = state.tasks.filter((task) => !['done', 'rejected'].includes(task.status)).length;
+    const status = $('#board-status');
+    if (status) {
+      status.textContent = open ? `진행 중인 업무 ${open}건` : '진행 중인 업무 없음';
+      status.className = `status-bar${open ? ' is-waiting' : ' is-done'}`;
+    }
+    TASK_ORDER.forEach((statusKey) => {
+      const tasks = groups.get(statusKey).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      const group = el('section', `board-group status-${statusKey}`);
+      const head = el('div', 'board-group-head');
+      head.appendChild(el('h3', '', TASK_LABELS[statusKey]));
+      head.appendChild(el('span', 'board-count', String(tasks.length)));
+      group.appendChild(head);
+      if (!tasks.length) group.appendChild(el('p', 'board-empty', '—'));
+      tasks.forEach((task) => group.appendChild(renderTaskCard(task)));
+      wrap.appendChild(group);
+    });
+  }
+
+  function renderTaskCard(task) {
+    const card = el('article', `task-card status-${task.status}`);
+    const top = el('div', 'task-top');
+    top.appendChild(el('span', 'task-id', task.id));
+    top.appendChild(el('span', `task-badge status-${task.status}`, task.status_label || TASK_LABELS[task.status] || task.status));
+    card.appendChild(top);
+    card.appendChild(el('h4', 'task-title', task.title));
+    if (task.detail) card.appendChild(el('p', 'task-detail', task.detail));
+
+    const meta = el('div', 'task-meta');
+    meta.appendChild(el('span', '', `담당 ${personName(task.assignee_id)}`));
+    meta.appendChild(el('span', '', `검수 ${personName(task.reviewer_id)}`));
+    if (task.room_id) meta.appendChild(el('span', '', roomName(task.room_id)));
+    card.appendChild(meta);
+
+    if (task.evidence && task.evidence.length) {
+      const list = el('ul', 'task-evidence');
+      task.evidence.forEach((entry) => {
+        list.appendChild(el('li', '', `${EVIDENCE_LABELS[entry.type] || entry.type}: ${entry.value}`));
+      });
+      card.appendChild(list);
+    }
+    if (task.submit_note) card.appendChild(el('p', 'task-note', `신청 메모: ${task.submit_note}`));
+    if (task.review_note) card.appendChild(el('p', 'task-note', `검수 의견: ${task.review_note}`));
+
+    const actions = el('div', 'task-actions');
+    if (task.status === 'pending') {
+      const select = el('select', 'task-select');
+      select.id = `assign-${task.id}`;
+      const placeholder = el('option', '', '담당 고르기');
+      placeholder.value = '';
+      select.appendChild(placeholder);
+      (state.participants || [])
+        .filter((person) => person.kind === 'pickle' && person.active !== false)
+        .forEach((person) => {
+          const option = el('option', '', person.name);
+          option.value = person.id;
+          select.appendChild(option);
+        });
+      actions.appendChild(select);
+      const assign = el('button', 'mini-button', '배정');
+      assign.type = 'button';
+      assign.dataset.action = 'task-assign';
+      assign.dataset.id = task.id;
+      actions.appendChild(assign);
+    }
+    if (['pending', 'assigned', 'rejected'].includes(task.status)) {
+      const start = el('button', 'mini-button', '시작');
+      start.type = 'button';
+      start.dataset.action = 'task-start';
+      start.dataset.id = task.id;
+      actions.appendChild(start);
+    }
+    if (task.status === 'in_progress') {
+      const submit = el('button', 'mini-button', '완료 신청');
+      submit.type = 'button';
+      submit.dataset.action = 'task-evidence';
+      submit.dataset.id = task.id;
+      actions.appendChild(submit);
+    }
+    if (task.status === 'review') {
+      const approve = el('button', 'mini-button is-ok', '승인');
+      approve.type = 'button';
+      approve.dataset.action = 'task-review';
+      approve.dataset.id = task.id;
+      approve.dataset.decision = 'approve';
+      actions.appendChild(approve);
+      const reject = el('button', 'mini-button is-warn', '반려');
+      reject.type = 'button';
+      reject.dataset.action = 'task-reject';
+      reject.dataset.id = task.id;
+      actions.appendChild(reject);
+    }
+    card.appendChild(actions);
+
+    if (state.openEvidence === task.id) {
+      const form = el('form', 'evidence-form');
+      form.dataset.taskId = task.id;
+      const hint = el('p', 'evidence-hint', '증거가 하나도 없으면 완료 신청이 거부돼요. 채운 항목만 보냅니다.');
+      form.appendChild(hint);
+      [
+        ['log', '로그', '예: pytest 78 passed'],
+        ['test_result', '테스트 결과', '예: 78 passed / 0 failed'],
+        ['commit_sha', '커밋 SHA', '예: a1b2c3d'],
+        ['artifact_url', '결과물 링크', '예: https://...'],
+      ].forEach(([type, label, placeholder]) => {
+        const field = el('label', 'evidence-field');
+        field.appendChild(el('span', '', label));
+        const input = el('input', '');
+        input.type = 'text';
+        input.placeholder = placeholder;
+        input.dataset.evidenceType = type;
+        field.appendChild(input);
+        form.appendChild(field);
+      });
+      const note = el('input', 'evidence-note');
+      note.type = 'text';
+      note.placeholder = '신청 메모 (선택)';
+      note.dataset.evidenceNote = '1';
+      form.appendChild(note);
+      const submit = el('button', 'mini-button is-ok', '검수 대기로 보내기');
+      submit.type = 'submit';
+      form.appendChild(submit);
+      card.appendChild(form);
+    }
+
+    if (state.openReject === task.id) {
+      const form = el('form', 'reject-form');
+      form.dataset.taskId = task.id;
+      const input = el('input', 'reject-reason');
+      input.type = 'text';
+      input.placeholder = '반려 사유 (필수)';
+      input.dataset.rejectNote = '1';
+      form.appendChild(input);
+      const send = el('button', 'mini-button is-warn', '반려 확정');
+      send.type = 'submit';
+      form.appendChild(send);
+      card.appendChild(form);
+    }
+    return card;
+  }
+
+  async function createTask(form) {
+    if (state.boardBusy) return;
+    const title = $('#task-title', form).value.trim();
+    if (!title) return;
+    state.boardBusy = true;
+    try {
+      const body = {
+        title,
+        detail: $('#task-detail', form).value.trim(),
+        assignee_id: $('#task-assignee', form).value || null,
+        reviewer_id: $('#task-reviewer', form).value || null,
+        room_id: $('#task-room', form).value || null,
+      };
+      await api('/api/tasks', { method: 'POST', body });
+      form.reset();
+      $('#task-form').hidden = true;
+      await refreshBoard();
+      toast('업무를 만들었어요');
+    } catch (error) {
+      toast(friendlyError(error));
+    } finally {
+      state.boardBusy = false;
+    }
+  }
+
+  async function taskAction(action, taskId, extra = {}) {
+    if (state.boardBusy) return false;
+    state.boardBusy = true;
+    try {
+      await api(`/api/tasks/${encodeURIComponent(taskId)}/${action}`, { method: 'POST', body: extra });
+      await refreshBoard();
+      return true;
+    } catch (error) {
+      toast(friendlyError(error));
+      return false;
+    } finally {
+      state.boardBusy = false;
+    }
+  }
+
+  async function submitEvidence(form) {
+    const taskId = form.dataset.taskId;
+    const evidence = [];
+    $$('input[data-evidence-type]', form).forEach((input) => {
+      const value = input.value.trim();
+      if (value) evidence.push({ type: input.dataset.evidenceType, value });
+    });
+    if (!evidence.length) {
+      toast('증거를 하나 이상 적어 주세요 (로그·테스트 결과·커밋 SHA·링크)');
+      return;
+    }
+    const noteInput = $('input[data-evidence-note]', form);
+    const ok = await taskAction('submit', taskId, { evidence, note: noteInput ? noteInput.value.trim() : '' });
+    if (ok) {
+      state.openEvidence = null;
+      renderBoard();
+      toast('검수 대기로 보냈어요');
+    }
+  }
+
+  async function rejectTask(form) {
+    const taskId = form.dataset.taskId;
+    const input = $('input[data-reject-note]', form);
+    const note = input ? input.value.trim() : '';
+    if (!note) {
+      toast('반려 사유를 적어 주세요');
+      return;
+    }
+    const ok = await taskAction('review', taskId, { decision: 'reject', note });
+    if (ok) {
+      state.openReject = null;
+      renderBoard();
+      toast('반려했어요');
+    }
+  }
+
+  async function assignTask(taskId) {
+    const select = $(`#assign-${taskId}`);
+    const assignee = select ? select.value : '';
+    if (!assignee) {
+      toast('담당자를 골라 주세요');
+      return;
+    }
+    const ok = await taskAction('assign', taskId, { assignee_id: assignee });
+    if (ok) toast('담당자와 검수자를 배정했어요');
+  }
+
+  function bindExtensionUi() {
+    const roomsRefresh = $('#rooms-refresh');
+    if (roomsRefresh) roomsRefresh.addEventListener('click', () => refreshRooms());
+    const boardRefresh = $('#board-refresh');
+    if (boardRefresh) boardRefresh.addEventListener('click', () => refreshBoard());
+    const boardNew = $('#board-new');
+    if (boardNew) {
+      boardNew.addEventListener('click', () => {
+        const form = $('#task-form');
+        form.hidden = !form.hidden;
+        if (!form.hidden) {
+          renderTaskForm();
+          const title = $('#task-title');
+          if (title) title.focus();
+        }
+      });
+    }
+
+    document.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
+      if (action === 'open-room') openRoom(target.dataset.id);
+      else if (action === 'toggle-member') toggleRoomMember(target.dataset.id, target.dataset.enabled === 'true');
+      else if (action === 'room-mode') {
+        state.roomMode = target.dataset.mode === 'turn' ? 'turn' : 'note';
+        renderRoomDetail(state.roomDetail);
+        const input = $('#room-input');
+        if (input) input.focus();
+      } else if (action === 'task-start') taskAction('start', target.dataset.id);
+      else if (action === 'task-evidence') {
+        state.openEvidence = state.openEvidence === target.dataset.id ? null : target.dataset.id;
+        state.openReject = null;
+        renderBoard();
+      } else if (action === 'task-review') {
+        taskAction('review', target.dataset.id, { decision: 'approve' }).then((ok) => {
+          if (ok) toast('승인했어요');
+        });
+      } else if (action === 'task-reject') {
+        state.openReject = state.openReject === target.dataset.id ? null : target.dataset.id;
+        state.openEvidence = null;
+        renderBoard();
+      } else if (action === 'task-assign') {
+        assignTask(target.dataset.id);
+      }
+    });
+
+    document.addEventListener('submit', (event) => {
+      const form = event.target;
+      if (form.id === 'room-form') {
+        event.preventDefault();
+        sendRoomMessage(form);
+      } else if (form.classList && form.classList.contains('evidence-form')) {
+        event.preventDefault();
+        submitEvidence(form);
+      } else if (form.classList && form.classList.contains('reject-form')) {
+        event.preventDefault();
+        rejectTask(form);
+      } else if (form.id === 'task-form') {
+        event.preventDefault();
+        createTask(form);
+      }
+    });
+  }
+
   // -------------------------------------------------------------- 입력 보조
   function autoGrow(textarea) {
     if (!textarea) return;
@@ -792,6 +1493,103 @@
         meeting_id: null, topic: null, turn_index: 1, max_turns: 1, turns_left: 0,
       },
     ];
+    const participants = [
+      { id: 'muse', name: '메타 뮤즈', kind: 'muse', role: '사회', active: true, has_key: true, key_fingerprint: '9f2c1a77' },
+      { id: 'pickle-1', name: '피클1 · 기획', kind: 'pickle', role: '기획·조사', active: true, has_key: true, key_fingerprint: '3ab90e11' },
+      { id: 'pickle-2', name: '피클2 · 조사', kind: 'pickle', role: '기획·조사', active: true, has_key: false, key_fingerprint: null },
+      { id: 'pickle-3', name: '피클3 · 실행', kind: 'pickle', role: '실행', active: true, has_key: true, key_fingerprint: '77c0ab34' },
+      { id: 'pickle-4', name: '피클4 · 검수', kind: 'pickle', role: '검수', active: true, has_key: true, key_fingerprint: '10fe88c2' },
+      { id: 'pickle-5', name: '피클5 · 지원', kind: 'pickle', role: '실행', active: true, has_key: false, key_fingerprint: null },
+    ];
+    const memberOf = (ids) =>
+      ids.map((id) => {
+        const person = participants.find((item) => item.id === id);
+        return { id, name: person.name, role: person.role, kind: person.kind, active: true, enabled: true };
+      });
+    const rooms = [
+      {
+        id: 'room-main',
+        name: '전체 회의방',
+        kind: 'group',
+        topic: '전사 회의',
+        owner_pickle_id: null,
+        status: 'open',
+        closed: false,
+        round: 1,
+        max_rounds: 2,
+        turn_index: 2,
+        current_speaker_id: 'pickle-3',
+        speaking_order: ['pickle-1', 'pickle-2', 'pickle-3', 'pickle-4', 'pickle-5', 'muse'],
+        active_speakers: ['pickle-1', 'pickle-2', 'pickle-3', 'pickle-4', 'pickle-5', 'muse'],
+        members: memberOf(['muse', 'pickle-1', 'pickle-2', 'pickle-3', 'pickle-4', 'pickle-5']),
+        messages: [
+          { id: 'demo-m1', room_id: 'room-main', seq: 1, author_id: 'pickle-1', author_name: '피클1 · 기획', author_role: '기획·조사', kind: 'turn', body: '이번 주 런칭 카피는 3안까지 가고, 첫 문장에 문제를 짚는 쪽으로 잡겠습니다.', round: 1, turn_index: 0, created_at: at(30) },
+          { id: 'demo-m2', room_id: 'room-main', seq: 2, author_id: 'pickle-2', author_name: '피클2 · 조사', author_role: '기획·조사', kind: 'turn', body: '경쟁사 3곳 문구 비교했어요. 전부 숫자 하나를 앞세웁니다.', round: 1, turn_index: 1, created_at: at(24) },
+          { id: 'demo-m3', room_id: 'room-main', seq: 3, author_id: 'admin', author_name: '한상', author_role: '운영', kind: 'note', body: '오늘은 카피만 보고 끝냅시다.', round: 1, turn_index: 2, created_at: at(9) },
+        ],
+      },
+      {
+        id: 'room-pickle-1',
+        name: '피클1 · 기획 개인방',
+        kind: 'private',
+        topic: '기획 단독 업무',
+        owner_pickle_id: 'pickle-1',
+        status: 'open',
+        closed: false,
+        round: 1,
+        max_rounds: 1,
+        turn_index: 0,
+        current_speaker_id: 'pickle-1',
+        speaking_order: ['pickle-1', 'muse'],
+        active_speakers: ['pickle-1', 'muse'],
+        members: memberOf(['muse', 'pickle-1']),
+        messages: [],
+      },
+      {
+        id: 'room-pickle-2',
+        name: '피클2 · 조사 개인방',
+        kind: 'private',
+        topic: '조사 단독 업무',
+        owner_pickle_id: 'pickle-2',
+        status: 'open',
+        closed: true,
+        round: 2,
+        max_rounds: 1,
+        turn_index: 2,
+        current_speaker_id: null,
+        speaking_order: ['pickle-2', 'muse'],
+        active_speakers: ['pickle-2', 'muse'],
+        members: memberOf(['muse', 'pickle-2']),
+        messages: [
+          { id: 'demo-m4', room_id: 'room-pickle-2', seq: 1, author_id: 'pickle-2', author_name: '피클2 · 조사', author_role: '기획·조사', kind: 'turn', body: '경쟁사 문구 10개 정리해서 올렸습니다.', round: 1, turn_index: 0, created_at: at(120) },
+          { id: 'demo-m5', room_id: 'room-pickle-2', seq: 2, author_id: 'muse', author_name: '메타 뮤즈', author_role: '사회', kind: 'turn', body: '확인했어요. 다음은 카피에 반영할게요.', round: 1, turn_index: 1, created_at: at(110) },
+        ],
+      },
+    ];
+    const tasks = [
+      {
+        id: 'TSK-0001', seq: 1, title: '런칭 카피 3안 작성', detail: '20~30대 직장인 타깃, 세 문장 안에 끝내기',
+        room_id: 'room-main', status: 'assigned', status_label: '배정', priority: 'normal',
+        assignee_id: 'pickle-3', reviewer_id: 'pickle-4', created_by: 'admin',
+        created_at: at(50), updated_at: at(40), started_at: null, submitted_at: null, reviewed_at: null,
+        evidence: [], review_note: null, submit_note: null,
+      },
+      {
+        id: 'TSK-0002', seq: 2, title: '경쟁사 문구 10개 정리', detail: '',
+        room_id: 'room-main', status: 'in_progress', status_label: '진행 중', priority: 'normal',
+        assignee_id: 'pickle-2', reviewer_id: 'pickle-4', created_by: 'admin',
+        created_at: at(80), updated_at: at(20), started_at: at(30), submitted_at: null, reviewed_at: null,
+        evidence: [], review_note: null, submit_note: null,
+      },
+      {
+        id: 'TSK-0003', seq: 3, title: '무료 플랜 배포 확인', detail: '이번 주 배포 가능한지',
+        room_id: 'room-main', status: 'review', status_label: '검수 대기', priority: 'high',
+        assignee_id: 'pickle-5', reviewer_id: 'pickle-4', created_by: 'admin',
+        created_at: at(95), updated_at: at(10), started_at: at(60), submitted_at: at(10), reviewed_at: null,
+        evidence: [{ type: 'test_result', value: 'pytest 78 passed', note: '' }, { type: 'artifact_url', value: 'https://example.com/deploy', note: '' }],
+        review_note: null, submit_note: '이번 주 배포 가능합니다',
+      },
+    ];
     let sequence = 0;
 
     return {
@@ -831,6 +1629,71 @@
         });
         return { ok: true, acked: ids, count: ids.length };
       },
+      me() {
+        return { ok: true, kind: 'admin', email: state.demoEmail, participants: participants, rooms: Demo.rooms().rooms };
+      },
+      rooms() {
+        return { ok: true, rooms: rooms.map(({ messages, ...room }) => ({ ...room })), count: rooms.length };
+      },
+      room(id) {
+        const room = rooms.find((item) => item.id === id);
+        if (!room) return null;
+        return { ok: true, room: { ...room, messages: room.messages.map((message) => ({ ...message })) } };
+      },
+      toggleMember(id, participantId, enabled) {
+        const room = rooms.find((item) => item.id === id);
+        if (!room) return null;
+        const member = room.members.find((item) => item.id === participantId);
+        if (member) member.enabled = Boolean(enabled);
+        room.active_speakers = room.members.filter((item) => item.enabled !== false).map((item) => item.id);
+        return { ok: true, room: Demo.room(id).room };
+      },
+      sendRoom(id, body) {
+        const room = rooms.find((item) => item.id === id);
+        if (!room) return null;
+        sequence += 1;
+        const message = {
+          id: `demo-msg-${sequence}`,
+          room_id: id,
+          seq: room.messages.length + 1,
+          author_id: 'admin',
+          author_name: '한상',
+          author_role: '운영',
+          kind: body.kind === 'turn' ? 'turn' : 'note',
+          body: String(body.body || ''),
+          round: room.round,
+          turn_index: room.turn_index,
+          created_at: new Date().toISOString(),
+        };
+        room.messages.push(message);
+        if (message.kind === 'turn') {
+          room.turn_index += 1;
+          const speakers = room.active_speakers || [];
+          room.current_speaker_id = speakers[room.turn_index % Math.max(speakers.length, 1)];
+        }
+        return { ok: true, message, room: Demo.room(id).room };
+      },
+      tasks() {
+        return { ok: true, tasks: tasks.map((task) => ({ ...task })), count: tasks.length };
+      },
+      taskAction(id, action, body) {
+        const task = tasks.find((item) => item.id === id);
+        if (!task) return null;
+        if (action === 'start') task.status = 'in_progress';
+        else if (action === 'assign') {
+          task.assignee_id = body.assignee_id;
+          task.status = 'assigned';
+        } else if (action === 'submit') {
+          task.evidence = body.evidence || [];
+          task.submit_note = body.note || '';
+          task.status = 'review';
+        } else if (action === 'review') {
+          task.status = body.decision === 'approve' ? 'done' : 'rejected';
+          task.review_note = body.note || '';
+        }
+        task.status_label = TASK_LABELS[task.status] || task.status;
+        return { ok: true, task: { ...task } };
+      },
     };
   })();
 
@@ -839,6 +1702,27 @@
     if (path === '/api/muse-chat/send' && method === 'POST') return Demo.send(body || {});
     if (path === '/api/muse-chat/ack' && method === 'POST') return Demo.ack(body || {});
     if (path === '/api/auth/me') return { ok: true, kind: 'session', email: state.demoEmail };
+    if (path === '/api/me') return Demo.me();
+    if (path === '/api/rooms') return Demo.rooms();
+    if (path === '/api/tasks') return Demo.tasks();
+
+    const roomMessage = path.match(/^\/api\/rooms\/([^/]+)\/messages$/);
+    if (roomMessage && method === 'POST') return Demo.sendRoom(decodeURIComponent(roomMessage[1]), body || {});
+    const memberToggle = path.match(/^\/api\/rooms\/([^/]+)\/members\/([^/]+)$/);
+    if (memberToggle && method === 'POST') {
+      return Demo.toggleMember(
+        decodeURIComponent(memberToggle[1]),
+        decodeURIComponent(memberToggle[2]),
+        (body || {}).enabled
+      );
+    }
+    const roomDetail = path.match(/^\/api\/rooms\/([^/]+)$/);
+    if (roomDetail) return Demo.room(decodeURIComponent(roomDetail[1]));
+
+    const taskAction = path.match(/^\/api\/tasks\/([^/]+)\/(start|assign|submit|review)$/);
+    if (taskAction && method === 'POST') {
+      return Demo.taskAction(decodeURIComponent(taskAction[1]), taskAction[2], body || {});
+    }
     return { ok: true };
   }
 
@@ -902,6 +1786,7 @@
 
   async function init() {
     bindUi();
+    bindExtensionUi();
     state.demo = new URLSearchParams(location.search).get('demo') === '1';
 
     const saved = SS.get(KEYS.session, null);

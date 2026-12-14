@@ -60,6 +60,10 @@
               aria-selected="true" aria-controls="tab-office" type="button">비서실 지시</button>
       <button class="tab" id="tab-button-chat" data-tab="chat" role="tab"
               aria-selected="false" aria-controls="tab-chat" type="button">에이전트 채팅방</button>
+      <button class="tab" id="tab-button-rooms" data-tab="rooms" role="tab"
+              aria-selected="false" aria-controls="tab-rooms" type="button">회의방</button>
+      <button class="tab" id="tab-button-board" data-tab="board" role="tab"
+              aria-selected="false" aria-controls="tab-board" type="button">업무 보드</button>
     </nav>
 
     <main class="main">
@@ -147,6 +151,58 @@
           </div>
           <p id="composer-helper" class="helper">4턴 회의를 시작해요. 메타 뮤즈가 기획·아이디어를 내고 피클AI가 실행 가능성을 검토해요.</p>
         </form>
+      </section>
+
+      <!-- 3탭: 회의방 ------------------------------------------------------ -->
+      <section id="tab-rooms" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-rooms">
+        <div class="panel-head">
+          <div>
+            <h2>회의방</h2>
+            <p>단체방 1 + 피클별 개인방 5. 방마다 피클을 켜고 끌 수 있어요.</p>
+          </div>
+          <button id="rooms-refresh" class="ghost-button" type="button">새로고침</button>
+        </div>
+        <div class="room-layout">
+          <ul id="room-list" class="room-list" aria-label="회의방 목록"></ul>
+          <div id="room-detail" class="room-detail" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- 4탭: 업무 보드 -------------------------------------------------- -->
+      <section id="tab-board" class="tab-panel" role="tabpanel" aria-labelledby="tab-button-board">
+        <div class="panel-head">
+          <div>
+            <h2>업무 보드</h2>
+            <p>대기 → 배정 → 진행 중 → 검수 대기 → 완료/반려. 증거 없이는 완료 신청이 안 돼요.</p>
+          </div>
+          <div class="room-actions">
+            <button id="board-new" class="ghost-button" type="button">+ 새 업무</button>
+            <button id="board-refresh" class="ghost-button" type="button">새로고침</button>
+          </div>
+        </div>
+
+        <form id="task-form" class="task-form" autocomplete="off" hidden>
+          <input id="task-title" class="task-input" type="text" maxlength="200" placeholder="업무 제목" required />
+          <textarea id="task-detail" rows="2" maxlength="4000" placeholder="설명 (선택)"></textarea>
+          <div class="task-form-row">
+            <label class="task-field">담당
+              <select id="task-assignee"></select>
+            </label>
+            <label class="task-field">검수
+              <select id="task-reviewer"></select>
+            </label>
+            <label class="task-field">방
+              <select id="task-room"></select>
+            </label>
+          </div>
+          <button type="submit" class="send-button">업무 만들기</button>
+        </form>
+
+        <div class="list-head">
+          <h3>업무 현황</h3>
+          <span id="board-status" class="status-bar">불러오는 중</span>
+        </div>
+        <div id="board-columns" class="board-columns"></div>
       </section>
     </main>
   </div>
