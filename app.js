@@ -1005,6 +1005,18 @@
       modes.appendChild(button);
     });
     row.appendChild(modes);
+    const turns = el('div', 'turns');
+    turns.setAttribute('role', 'radiogroup');
+    turns.setAttribute('aria-label', '회의 턴 수');
+    [2, 4, 6, 8].forEach((n) => {
+      const button = el('button', `turn${Number(room.max_rounds) === n ? ' is-active' : ''}`, `${n}턴`);
+      button.type = 'button';
+      button.dataset.action = 'room-rounds';
+      button.dataset.rounds = String(n);
+      button.setAttribute('aria-checked', String(Number(room.max_rounds) === n));
+      turns.appendChild(button);
+    });
+    row.appendChild(turns);
     form.appendChild(row);
     const inputRow = el('div', 'composer-input');
     const textarea = el('textarea');
@@ -1042,6 +1054,31 @@
       feed.appendChild(item);
     });
     host.appendChild(feed);
+  }
+
+  async function setRoomRounds(rounds) {
+    if (!state.roomDetail) return;
+    if (state.demo) {
+      state.roomDetail.max_rounds = rounds;
+      state.roomDetail.status = 'open';
+      state.roomDetail.closed = false;
+      renderRoomDetail(state.roomDetail);
+      toast(`회의 턴 수를 ${rounds}턴으로 바꿨어요`);
+      return;
+    }
+    try {
+      const data = await api(`/api/rooms/${encodeURIComponent(state.roomDetail.id)}/settings`, {
+        method: 'POST',
+        body: { max_rounds: rounds, status: 'open' },
+      });
+      state.roomDetail = data.room;
+      renderRoomDetail(data.room);
+      renderRoomList();
+      toast(`회의 턴 수를 ${rounds}턴으로 바꿨어요`);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return;
+      toast(friendlyError(error));
+    }
   }
 
   async function toggleRoomMember(participantId, enabled) {
@@ -1412,6 +1449,8 @@
         renderRoomDetail(state.roomDetail);
         const input = $('#room-input');
         if (input) input.focus();
+      } else if (action === 'room-rounds') {
+        setRoomRounds(Number(target.dataset.rounds));
       } else if (action === 'task-start') taskAction('start', target.dataset.id);
       else if (action === 'task-evidence') {
         state.openEvidence = state.openEvidence === target.dataset.id ? null : target.dataset.id;
